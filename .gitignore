@@ -1,0 +1,17 @@
+# big / generated
+polygon_generator_app/outputs/
+polygon_generator_app/parquet_db/
+polygon_generator_app/Inputs/Historical_Deliveries/
+polygon_generator_app/Inputs/Historical_Pickups/
+polygon_generator_app/Inputs/Operational/
+*.parquet
+*.graphml
+*.pkl
+__pycache__/
+*.pyc
+
+# local env
+.venv/
+venv/
+.env
+.DS_Store

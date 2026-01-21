@@ -1,0 +1,1198 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <meta http-equiv="X-UA-Compatible" content="IE=edge"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Polygon Generator - Map</title>
+  <style>
+    :root {
+      --pg-bg: #ffffff;
+      --pg-panel_bg: rgba(255,255,255,0.96);
+      --pg-text: #111111;
+      --pg-muted: #555555;
+      --pg-border: #e6e6e6;
+      --pg-primary: #ffb020;
+      --pg-primary_hover: #ff6b00;
+    }
+
+    /* RESET & BASE */
+    html, body { height: 100%; margin: 0; background: #ffffff; overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+    #map { height: 100%; width: 100%; background: transparent; }
+
+    /* MODERN LEAFLET OVERRIDES (match new app UI) */
+    .leaflet-bar a {
+      background-color: var(--pg-panel_bg, #fff);
+      border-bottom: 1px solid var(--pg-border, #ccc);
+      color: var(--pg-text, #333);
+      border-radius: 8px !important;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.15) !important;
+    }
+    .leaflet-bar { border: none !important; box-shadow: none !important; }
+    .leaflet-top { top: 20px; }
+    .leaflet-right { right: 20px; }
+
+    .leaflet-control-attribution {
+      background: var(--pg-panel_bg, rgba(255,255,255,0.9)) !important;
+      padding: 4px 8px !important;
+      border-radius: 4px;
+      font-size: 11px;
+      color: var(--pg-text, #333);
+    }
+    .leaflet-control.custom-panel {
+      background: var(--pg-panel_bg, rgba(255,255,255,0.96));
+      padding: 10px 12px;
+      border-radius: 10px;
+      box-shadow: 0 6px 16px rgba(0,0,0,0.18);
+      max-width: 360px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      font-size: 12px;
+      line-height: 1.2;
+    }
+    .custom-panel h3 { margin: 0 0 8px 0; font-size: 13px; }
+    .row { display: flex; gap: 8px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+    .row label { min-width: 86px; }
+    select, input[type="checkbox"], input[type="radio"] { font-size: 12px; }
+    select { flex: 1; padding: 3px 6px; }
+    .small { color: var(--pg-muted, #555); font-size: 11px; }
+    .divider { height: 1px; background: var(--pg-border, #e6e6e6); margin: 8px 0; }
+    .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; margin-top: 6px; }
+    .legend-item { display:flex; align-items:center; gap:6px; }
+    .dot { width: 10px; height: 10px; border-radius: 999px; display:inline-block; }
+    .dot.main { background:#111; }
+    .dot.suggested { background:#f59e0b; }
+    .dot.user { background:#22c55e; }
+    .dot.additional { background:#8b5cf6; }
+    .leaflet-div-icon { background: transparent; border: none; }
+    .hub-icon { width: 18px; height: 18px; border-radius: 999px; border: 2px solid rgba(0,0,0,0.45); display:flex; align-items:center; justify-content:center; box-shadow: 0 2px 8px rgba(0,0,0,0.15); }
+    .hub-icon.main { background:#111; color:#fff; }
+    .hub-icon.suggested { background:#f59e0b; color:#111; }
+    .hub-icon.user { background:#22c55e; color:#111; }
+    .hub-icon.additional { background:#8b5cf6; color:#fff; }
+    .hub-icon span { font-size: 11px; font-weight: 700; line-height: 1; }
+
+    /* Fix10: advanced metrics toggle (hidden by default) */
+    .adv-metrics { display: none; margin-top: 8px; padding-top: 8px; border-top: 1px solid #eee; }
+    body.show-adv .adv-metrics { display: block; }
+
+    /* Map filters for style switching (applied via tileLayer className) */
+    .tile-invert { filter: invert(100%) hue-rotate(180deg) contrast(150%) brightness(90%); }
+    .tile-pretty { filter: sepia(30%) saturate(140%); }
+
+    /* Theme hooks */
+    body.theme-dark { background: #111; color: #eee; }
+    body.theme-light { background: var(--pg-bg, #fff); color: var(--pg-text, #111); }
+
+    body.theme-dark .leaflet-control.custom-panel {
+      background: rgba(10,10,10,0.88);
+      color: #e6e6e6;
+    }
+    body.theme-dark .divider { background: #333; }
+    body.theme-dark .small { color: #bbb; }
+  
+    .brand-logo { height: 14px; vertical-align: -2px; margin-right: 6px; }
+
+    /* Planner overlays */
+    .planner-icon {
+      width: 22px; height: 22px;
+      border-radius: 12px;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 12px; font-weight: 700;
+      color: #111;
+      background: var(--pg-primary, #ffb020);
+      border: 2px solid #111;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+    }
+    .planner-icon.severe {
+      background: var(--pg-primary_hover, #ff6b00);
+      color: #111;
+    }
+    .priority-dot {
+      width: 10px; height: 10px;
+      border-radius: 8px;
+      background: var(--pg-primary, #ffb020);
+      border: 2px solid #111;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+    }
+</style>
+</head>
+<body>
+  <div id="map"></div>
+
+  <script>
+    // APP_DATA is injected by the Python app. When the template is opened without data (blank embedded map),
+    // avoid hard failures and show a friendly message instead.
+    const APP_DATA = (typeof window !== "undefined" && window.__APP_DATA__) ? window.__APP_DATA__
+                   : (typeof __APP_DATA__ !== "undefined" ? __APP_DATA__ : null);
+    const HAS_DATA = !!(APP_DATA && APP_DATA.frames && Object.keys(APP_DATA.frames).length);
+    // Scenarios shown to the user (keys must match APP_DATA.frames[tf].polygons keys)
+    const SCENARIOS = [
+      { key: "delivery", label: "Delivery" },
+      { key: "pickup", label: "Pickup" },
+      { key: "mixed", label: "Mixed" },
+      { key: "benchmark_original", label: "Benchmark (original)" },
+      { key: "benchmark_optimized", label: "Benchmark (optimized)" },
+    ];
+
+    // UI state
+    let state = {
+      timeframe: (HAS_DATA ? (APP_DATA.default_timeframe || (APP_DATA.timeframes && APP_DATA.timeframes.length ? APP_DATA.timeframes[0].id : null)) : null),
+      scenario: "delivery",
+      polygonId: "ALL",
+      showAoi: true,
+      showPolygons: false,
+      showMega: false,
+      showCogs: false,
+      showHubsMain: true,
+      showHubsSuggested: true,
+      showHubsUser: true,
+      showHubsAdditional: true,
+      showHeat: false,
+      showClusters: false,
+      overlayBenchmark: false,
+      overlayBenchmarkKind: "benchmark_original",
+      colorMode: "fill", // fill | line
+      showAdvancedMetrics: false,
+      showPlannerStyle: true,
+      showPlannerTransfers: true,
+      showPlannerAddRoutes: true,
+      showPriorityStops: true,
+      didFitBounds: false,
+    };
+
+    // Leaflet references
+    let map = null;
+    let panel = null;
+
+    // Base map tiles
+    let baseLayer = null;
+    const BASE_LAYERS = {
+      light: {
+        theme: "theme-light",
+        url: "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png",
+        attr: "&copy; OpenStreetMap contributors &copy; CARTO",
+        maxZoom: 20,
+        tileClass: "",
+      },
+      cityroads: {
+        // White background + black lines achieved by inverting a dark no-label basemap
+        theme: "theme-light",
+        url: "https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png",
+        attr: "&copy; OpenStreetMap contributors &copy; CARTO",
+        maxZoom: 20,
+        tileClass: "tile-invert",
+      },
+      dark: {
+        theme: "theme-dark",
+        url: "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png",
+        attr: "&copy; OpenStreetMap contributors &copy; CARTO",
+        maxZoom: 20,
+        tileClass: "",
+      },
+      pretty: {
+        theme: "theme-light",
+        url: "https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+        attr: "&copy; OpenStreetMap contributors, Tiles style by Humanitarian OpenStreetMap Team",
+        maxZoom: 20,
+        tileClass: "tile-pretty",
+      }
+    };
+
+    function setMapStyle(styleId){
+      // Persist selection even if called before Leaflet initializes
+      window.__PG_MAP_STYLE__ = styleId;
+      const cfg = BASE_LAYERS[styleId] || BASE_LAYERS.cityroads;
+
+      // Toggle body theme
+      document.body.classList.remove("theme-light", "theme-dark");
+      document.body.classList.add(cfg.theme || "theme-light");
+
+      if (!window.L || !map) return;
+      try {
+        if (baseLayer) {
+          map.removeLayer(baseLayer);
+        }
+        baseLayer = L.tileLayer(cfg.url, { maxZoom: cfg.maxZoom, attribution: cfg.attr, subdomains: 'abcd', className: cfg.tileClass || "" });
+        baseLayer.addTo(map);
+      } catch (e) {
+        console.warn("setMapStyle failed", e);
+      }
+    }
+
+    // Expose to Qt (QWebEngineView) callers
+    window.setMapStyle = setMapStyle;
+
+    // Expose to Qt (QWebEngineView.runJavaScript)
+    window.setMapStyle = setMapStyle;
+
+    // Active layers
+    let aoiLayer = null;
+    let polygonsLayer = null;
+    let megacogLayer = null;
+    let cogsLayer = null;
+    let hubsLayer = null;
+    let heatLayer = null;
+    let clustersLayer = null;
+    let benchmarkOverlayLayer = null;
+
+    // Planner overlays
+    let plannerAddRoutesLayer = null;
+    let plannerTransfersLayer = null;
+    let priorityStopsLayer = null;
+
+    // === small utilities ===
+    function esc(s){ return String(s ?? "").replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[m])); }
+
+    function hashToColor(str) {
+      // deterministic pleasant-ish HSL -> hex
+      let h = 0;
+      for (let i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+      const hue = h % 360;
+      const sat = 70;
+      const light = 50;
+      // HSL to RGB
+      const c = (1 - Math.abs(2*light/100 - 1)) * (sat/100);
+      const x = c * (1 - Math.abs(((hue/60) % 2) - 1));
+      const m = light/100 - c/2;
+      let r=0,g=0,b=0;
+      if (hue < 60) { r=c; g=x; b=0; }
+      else if (hue < 120) { r=x; g=c; b=0; }
+      else if (hue < 180) { r=0; g=c; b=x; }
+      else if (hue < 240) { r=0; g=x; b=c; }
+      else if (hue < 300) { r=x; g=0; b=c; }
+      else { r=c; g=0; b=x; }
+      const toHex = v => {
+        const vv = Math.round((v + m)*255);
+        return ("0" + vv.toString(16)).slice(-2);
+      };
+      return "#" + toHex(r) + toHex(g) + toHex(b);
+    }
+
+    function hubDivIcon(kind){
+      const k = kind || "additional";
+      const letter = (k === "main" ? "M" : (k === "suggested" ? "S" : (k === "user" ? "U" : "A")));
+      return L.divIcon({
+        className: "",
+        html: `<div class="hub-icon ${esc(k)}"><span>${letter}</span></div>`,
+        iconSize: [18,18],
+        iconAnchor: [9,9],
+        popupAnchor: [0,-8]
+      });
+    }
+
+    function clearLayer(l){
+      if (l && map && map.hasLayer(l)) map.removeLayer(l);
+    }
+
+    function getFrame(){
+      if (!state.timeframe) return null;
+      return (APP_DATA.frames && APP_DATA.frames[state.timeframe]) ? APP_DATA.frames[state.timeframe] : null;
+    }
+
+    // --- schema compatibility helpers (Fix3 vs Fix4) ---
+    function getScenarioGeoJSON(frame, scenarioKey){
+      if (!frame) return null;
+      if (frame.polygons && frame.polygons[scenarioKey]) return frame.polygons[scenarioKey];
+      const m = {
+        delivery: "polygons_delivery",
+        pickup: "polygons_pickup",
+        mixed: "polygons_mixed",
+        benchmark_original: "benchmark_original",
+        benchmark_optimized: "benchmark_optimized",
+      };
+      const k = m[scenarioKey];
+      return k ? (frame[k] || null) : null;
+    }
+
+    function getMegaGeoJSON(frame, scenarioKey){
+      if (!frame) return null;
+      if (frame.megacogs && frame.megacogs[scenarioKey]) return frame.megacogs[scenarioKey];
+      const m = { delivery: "megacogs_delivery", pickup: "megacogs_pickup", mixed: "megacogs_mixed" };
+      const k = m[scenarioKey];
+      return k ? (frame[k] || null) : null;
+    }
+
+    function getCogsGeoJSON(frame, scenarioKey){
+      if (!frame) return null;
+      // prefer nested dict (frame.cogs[scenario])
+      if (frame.cogs && frame.cogs[scenarioKey]) return frame.cogs[scenarioKey];
+      const m = {delivery: 'cogs_delivery', pickup: 'cogs_pickup', mixed: 'cogs_mixed'};
+      const k = m[scenarioKey];
+      return k ? (frame[k] || null) : null;
+    }
+
+    function getHeatArray(frame, scenarioKey){
+      if (!frame) return null;
+      if (frame.heat && frame.heat[scenarioKey]) return frame.heat[scenarioKey];
+      const m = { delivery: "stops_heat_delivery", pickup: "stops_heat_pickup", mixed: "stops_heat_mixed" };
+      const k = m[scenarioKey];
+      return k ? (frame[k] || null) : null;
+    }
+
+    function getClusters(frame, scenarioKey){
+      if (!frame) return null;
+      if (frame.clusters && frame.clusters[scenarioKey]) return frame.clusters[scenarioKey];
+      const m = { delivery: "stops_cluster_delivery", pickup: "stops_cluster_pickup", mixed: "stops_cluster_mixed" };
+      const k = m[scenarioKey];
+      return k ? (frame[k] || null) : null;
+    }
+
+
+
+    function getPlannerRecs(frame, scenarioKey){
+      if (!frame) return [];
+      if (frame.planner_recs && frame.planner_recs[scenarioKey]) return frame.planner_recs[scenarioKey];
+      return [];
+    }
+
+    function getPriorityMarkers(frame){
+      // not timeframe-specific by default; prefer top-level.
+      if (APP_DATA && APP_DATA.priority_markers) return APP_DATA.priority_markers;
+      return (frame && frame.priority_markers) ? frame.priority_markers : [];
+    }
+    function getAoiGeoJSON(frame){
+      if (APP_DATA && APP_DATA.aoi) return APP_DATA.aoi;
+      return frame ? (frame.aoi || null) : null;
+    }
+
+    function scenarioAvailable(frame, scenarioKey){
+      return !!getScenarioGeoJSON(frame, scenarioKey);
+    }
+
+    function updateScenarioOptions(frame){
+      const sel = panel._scenarioSelect;
+      sel.innerHTML = "";
+      for (const s of SCENARIOS){
+        const ok = scenarioAvailable(frame, s.key);
+        if (!ok) continue;
+        const opt = document.createElement("option");
+        opt.value = s.key;
+        opt.textContent = s.label;
+        sel.appendChild(opt);
+      }
+      // keep previous if possible
+      if ([...sel.options].some(o => o.value === state.scenario)) sel.value = state.scenario;
+      else {
+        sel.value = sel.options.length ? sel.options[0].value : "delivery";
+        state.scenario = sel.value;
+      }
+    }
+
+    function updatePolygonDropdown(frame){
+      const sel = panel._polySelect;
+      sel.innerHTML = "";
+      const optAll = document.createElement("option");
+      optAll.value = "ALL";
+      optAll.textContent = "All territories";
+      sel.appendChild(optAll);
+
+      const gj = getScenarioGeoJSON(frame, state.scenario);
+      if (gj && gj.features && gj.features.length){
+        const ids = new Set();
+        for (const f of gj.features){
+          const pid = (f.properties && (f.properties.seed_id ?? f.properties.id ?? f.id)) ?? f.id;
+          if (pid !== null && pid !== undefined) ids.add(String(pid));
+        }
+        [...ids].sort((a,b)=> (a.localeCompare(b, undefined, {numeric:true}))).forEach(pid=>{
+          const o = document.createElement("option");
+          o.value = pid;
+          o.textContent = `Territory ${pid}`;
+          sel.appendChild(o);
+        });
+      }
+      if ([...sel.options].some(o => o.value === state.polygonId)) sel.value = state.polygonId;
+      else { state.polygonId = "ALL"; sel.value = "ALL"; }
+    }
+
+    function polygonStyleFactory(){
+      return function(feature){
+        const pid = String((feature.properties && (feature.properties.seed_id ?? feature.properties.id ?? feature.id)) ?? feature.id ?? "");
+        const key = `${state.timeframe}|${state.scenario}|${pid}`;
+        const col = hashToColor(key);
+        const selected = (state.polygonId === "ALL" || pid === state.polygonId);
+        const dim = selected ? 1.0 : 0.15;
+
+        if (state.colorMode === "line"){
+          return {
+            color: col,
+            weight: selected ? 3 : 2,
+            opacity: 0.9 * dim,
+            fillOpacity: 0.0,
+          };
+        }
+        // Step 10: planner outline (if planner fields exist)
+        const p = (feature.properties || {});
+        const hasPlanner = (p.over_min !== undefined || p.utilization_pct_available !== undefined || p.severe_overload !== undefined);
+        let outline = "#222";
+        let w = selected ? 1.5 : 1;
+        let dash = null;
+        if (state.showPlannerStyle && hasPlanner){
+          const over = Number(p.over_min || 0);
+          const utilAvail = Number(p.utilization_pct_available || 0);
+          const severe = (Number(p.severe_overload || 0) === 1) || (utilAvail >= 150);
+          if (severe){ outline = "#ff6b00"; w = selected ? 3 : 2.5; dash = "6 4"; }
+          else if (over > 0){ outline = "#ffb020"; w = selected ? 2.5 : 2; dash = "5 4"; }
+          else { outline = "#34d399"; w = selected ? 2.2 : 1.8; }
+        }
+
+        const st = {
+          color: outline,
+          weight: w,
+          opacity: 0.9 * dim,
+          fillColor: col,
+          fillOpacity: selected ? 0.45 : 0.05,
+        };
+        if (dash) st.dashArray = dash;
+        return st;
+      };
+    }
+
+    function polygonPopupHtml(feature, overrides){
+      const ov = overrides || {};
+      const p = feature.properties || {};
+      const pid = (p.seed_id ?? p.id ?? feature.id);
+      const tf = (ov.timeframe !== undefined) ? ov.timeframe : state.timeframe;
+      const sc = (ov.scenario !== undefined) ? ov.scenario : state.scenario;
+
+      const fmtInt = (x) => {
+        if (x === undefined || x === null || x === "") return "";
+        const n = Number(x);
+        return Number.isFinite(n) ? String(Math.round(n)) : esc(x);
+      };
+      const fmtPct = (x) => {
+        if (x === undefined || x === null || x === "") return "";
+        const n = Number(x);
+        return Number.isFinite(n) ? (String(Math.round(n)) + "%") : esc(x);
+      };
+
+      const lines = [];
+      lines.push(`<b>Territory:</b> ${esc(pid)}`);
+      lines.push(`<b>Timeframe:</b> ${esc(tf)}`);
+      lines.push(`<b>Scenario:</b> ${esc(sc)}`);
+
+      // Key KPIs (Fix12): keep popup clean + integer-only.
+      if (p.hub_used_name) lines.push(`<b>Hub:</b> ${esc(p.hub_used_name)}`);
+
+      if (p.avg_stops_per_day !== undefined) lines.push(`<b>Avg visits/day:</b> ${fmtInt(p.avg_stops_per_day)}`);
+      if (p.avg_pieces_per_day !== undefined) lines.push(`<b>Avg pieces/day:</b> ${fmtInt(p.avg_pieces_per_day)}`);
+
+      if (p.total_min !== undefined) lines.push(`<b>Total time (min):</b> ${fmtInt(p.total_min)}`);
+      if (p.budget_min !== undefined) lines.push(`<b>Shift budget (min):</b> ${fmtInt(p.budget_min)}`);
+      if (p.utilization_pct !== undefined) lines.push(`<b>Utilization:</b> ${fmtPct(p.utilization_pct)}`);
+
+      // Step 10: Route Planner fields (if present)
+      if (p.available_operational_min !== undefined) lines.push(`<b>Available operational (min):</b> ${fmtInt(p.available_operational_min)}`);
+      if (p.total_load_min !== undefined) lines.push(`<b>Total load (min):</b> ${fmtInt(p.total_load_min)}`);
+      if (p.utilization_pct_available !== undefined) lines.push(`<b>Utilization vs available:</b> ${fmtPct(p.utilization_pct_available)}`);
+      if (p.over_min !== undefined && Number(p.over_min) > 0) lines.push(`<b>Over (min):</b> ${fmtInt(p.over_min)}`);
+      if (p.spare_min !== undefined && Number(p.spare_min) > 0) lines.push(`<b>Spare (min):</b> ${fmtInt(p.spare_min)}`);
+      if (p.recommended_additional_routes !== undefined && Number(p.recommended_additional_routes) > 0) lines.push(`<b>Recommended add routes:</b> ${fmtInt(p.recommended_additional_routes)}`);
+      if (p.transferred_out_min !== undefined && Number(p.transferred_out_min) > 0) lines.push(`<b>Transfer suggested (min):</b> ${fmtInt(p.transferred_out_min)}`);
+      if (p.unresolved_over_min_est !== undefined && Number(p.unresolved_over_min_est) > 0) lines.push(`<b>Unresolved (min):</b> ${fmtInt(p.unresolved_over_min_est)}`);
+
+      if (p.stem_used_min !== undefined) lines.push(`<b>Stem one-way (min, capped):</b> ${fmtInt(p.stem_used_min)}`);
+      if (p.avg_step_min !== undefined) lines.push(`<b>Avg step (min):</b> ${fmtInt(p.avg_step_min)}`);
+      if (p.service_min !== undefined) lines.push(`<b>Service (min):</b> ${fmtInt(p.service_min)}`);
+      if (p.intra_min !== undefined) lines.push(`<b>Intra travel (min):</b> ${fmtInt(p.intra_min)}`);
+      if (p.overhead_min !== undefined) lines.push(`<b>Overhead (min):</b> ${fmtInt(p.overhead_min)}`);
+
+      // Optional context
+      if (p.demand_share_pct !== undefined) lines.push(`<b>Demand share:</b> ${fmtPct(p.demand_share_pct)}`);
+
+      // Fix10: Advanced metrics (hidden by default; can be toggled)
+      const adv = [];
+      const advKeys = [
+        ["servicio_pct_str", "Servicio"],
+        ["tarifa_by_servicio_str", "Tarifa"],
+        ["sender_pct_str", "Sender"],
+        ["km_area_streets_str", "Km"],
+      ];
+      for (const [k,_label] of advKeys){
+        if (p[k] !== undefined && p[k] !== null && p[k] !== "") adv.push(`${esc(p[k])}`);
+      }
+      const advHtml = adv.length ? `<div class="adv-metrics">${adv.join("<br/>")}</div>` : "";
+      return `<div style="min-width:240px">${lines.join("<br/>")}${advHtml}</div>`;
+    }
+
+    function buildAoiLayer(){
+      const aoi = getAoiGeoJSON(getFrame());
+      if (!aoi) return null;
+      return L.geoJSON(aoi, {
+        style: { color:"#000", weight:2, opacity:0.9, fillOpacity:0.0, dashArray:"6 5" }
+      });
+    }
+
+    function buildPolygonsLayer(frame){
+      const gj = getScenarioGeoJSON(frame, state.scenario);
+      if (!gj) return null;
+      return L.geoJSON(gj, {
+        style: polygonStyleFactory(),
+        onEachFeature: (feature, layer) => {
+          layer.bindPopup(polygonPopupHtml(feature));
+          layer.on("click", () => {
+            const pid = String((feature.properties && (feature.properties.seed_id ?? feature.properties.id ?? feature.id)) ?? feature.id ?? "");
+            if (pid) {
+              state.polygonId = pid;
+              panel._polySelect.value = pid;
+              // re-style
+              if (polygonsLayer) polygonsLayer.setStyle(polygonStyleFactory());
+            }
+          });
+        }
+      });
+    }
+
+    function buildMegaLayer(frame){
+      const gj = getMegaGeoJSON(frame, state.scenario);
+      if (!gj) return null;
+      return L.geoJSON(gj, { style: { color:"#111", weight:2, opacity:0.9, fillOpacity:0.0, dashArray:"4 3" } });
+    }
+
+    function buildCogsLayer(frame){
+      const gj = getCogsGeoJSON(frame, state.scenario);
+      if (!gj) return null;
+      // Clustered small circle markers (can be heavy; cap is handled in pipeline)
+      const grp = L.markerClusterGroup({ showCoverageOnHover: false, disableClusteringAtZoom: 16 });
+      const layer = L.geoJSON(gj, {
+        pointToLayer: function(feat, latlng){
+          return L.circleMarker(latlng, { radius: 3, weight: 1, fillOpacity: 0.75 });
+        },
+        onEachFeature: function(feat, l){
+          const p = (feat && feat.properties) || {};
+          const day = p.day || p.fecha_key || '';
+          const dem = (p.demand != null ? p.demand : (p.stops != null ? p.stops : null));
+          let html = '<b>COG</b>';
+          if (day) html += '<br/>Day: ' + day;
+          if (dem != null) html += '<br/>Demand: ' + Math.round(dem);
+          l.bindTooltip(html, {sticky:true});
+        }
+      });
+      layer.eachLayer(function(l){ grp.addLayer(l); });
+      return grp;
+    }
+
+    function buildBenchmarkOverlay(frame){
+      if (!state.overlayBenchmark) return null;
+      const kind = state.overlayBenchmarkKind || "benchmark_original";
+      const gj = getScenarioGeoJSON(frame, kind);
+      if (!gj) return null;
+      return L.geoJSON(gj, {
+        style: { color:"#000", weight:2, opacity:0.65, fillOpacity:0.0, dashArray:"2 6" },
+        onEachFeature: (feature, layer) => {
+          layer.bindPopup(polygonPopupHtml(feature, { scenario: kind }));
+        }
+      });
+    }
+
+    function buildHeatLayer(frame){
+      if (!state.showHeat) return null;
+      const arr = getHeatArray(frame, state.scenario);
+      if (!arr || !arr.length || !L.heatLayer) return null;
+      return L.heatLayer(arr, { radius: 20, blur: 18, maxZoom: 17 });
+    }
+
+    function buildClustersLayer(frame){
+      if (!state.showClusters) return null;
+      const data = getClusters(frame, state.scenario);
+      if (!data) return null;
+      if (!L.markerClusterGroup) return null;
+
+      const group = L.markerClusterGroup();
+
+      // Fix3 schema: [[lat, lon, weight], ...]
+      if (Array.isArray(data)) {
+        for (const row of data){
+          if (!row || row.length < 2) continue;
+          const lat = row[0];
+          const lng = row[1];
+          const w = (row.length >= 3) ? row[2] : 1.0;
+          const r = Math.max(3, Math.min(10, 2 + Math.log10(Math.max(1.0, w)) * 3));
+          const m = L.circleMarker([lat, lng], { radius: r, weight: 1, opacity: 0.8, fillOpacity: 0.35 });
+          m.bindPopup(`<b>Stop</b><br/>w=${esc(w)}`);
+          group.addLayer(m);
+        }
+        return group;
+      }
+
+      // Fix4 schema: GeoJSON FeatureCollection of Points
+      const gj = data;
+      if (!gj || !gj.features || !gj.features.length) return null;
+      for (const f of gj.features){
+        const g = f.geometry;
+        if (!g || g.type !== "Point") continue;
+        const [lng, lat] = g.coordinates;
+        const props = f.properties || {};
+        const t = props.label ?? props.cluster ?? "";
+        const m = L.marker([lat, lng], { title: String(t) });
+        m.bindPopup(`<b>Cluster</b><br/>${esc(t)}`);
+        group.addLayer(m);
+      }
+      return group;
+    }
+
+    function buildHubsLayer(frame){
+      const gj = frame && frame.hubs ? frame.hubs : null;
+      if (!gj || !gj.features || !gj.features.length) return null;
+      if (!L.markerClusterGroup) return null;
+
+      const anyEnabled = state.showHubsMain || state.showHubsSuggested || state.showHubsUser || state.showHubsAdditional;
+      if (!anyEnabled) return null;
+
+      const group = L.markerClusterGroup();
+
+      const scenarioKey = state.scenario;
+      for (const f of gj.features){
+        const g = f.geometry;
+        if (!g || g.type !== "Point") continue;
+        const props = f.properties || {};
+        let kind = props.kind || "additional";
+
+        // Fix3 kind aliases
+        if (kind === "user_minihub") kind = "user";
+        if (kind === "extra") kind = "additional";
+
+        if (kind === "main" && !state.showHubsMain) continue;
+        if (kind === "user" && !state.showHubsUser) continue;
+        if (kind === "additional" && !state.showHubsAdditional) continue;
+
+        if (kind === "suggested"){
+          if (!state.showHubsSuggested) continue;
+          const hs = props.scenario;
+          // show suggested hubs only for the current scenario (delivery/pickup/mixed), or if they were computed for "mixed" and current is mixed
+          if (hs && hs !== scenarioKey) continue;
+          // also hide suggested hubs when looking at benchmark-only scenario
+          if (scenarioKey.startsWith("benchmark_")) continue;
+        }
+
+        const [lng, lat] = g.coordinates;
+        const name = props.name || props.label || `${kind} hub`;
+        const popup = [
+          `<b>${esc(name)}</b>`,
+          `<b>Kind:</b> ${esc(kind)}`,
+        ];
+        if (props.scenario) popup.push(`<b>Scenario:</b> ${esc(props.scenario)}`);
+        if (props.note) popup.push(`<div class="small">${esc(props.note)}</div>`);
+        const m = L.marker([lat, lng], { icon: hubDivIcon(kind), title: String(name) });
+        m.bindPopup(popup.join("<br/>"));
+        group.addLayer(m);
+      }
+      return group;
+    }
+
+
+
+    function buildPlannerAddRoutesLayer(frame){
+      if (!state.showPlannerAddRoutes) return null;
+      const gj = getScenarioGeoJSON(frame, state.scenario);
+      if (!gj || !gj.features) return null;
+      const group = L.layerGroup();
+      for (const f of gj.features){
+        const p = f.properties || {};
+        const n = Number(p.recommended_additional_routes || 0);
+        if (!n || n <= 0) continue;
+        // centroid: prefer planner centroid fields
+        let lat = Number(p.centroid_lat || p.centroid_y);
+        let lon = Number(p.centroid_lon || p.centroid_x);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)){
+          try {
+            const tmp = L.geoJSON(f);
+            const c = tmp.getBounds().getCenter();
+            lat = c.lat; lon = c.lng;
+          } catch(e){ continue; }
+        }
+        const severe = (Number(p.severe_overload || 0) === 1) || (Number(p.utilization_pct_available || 0) >= 150);
+        const icon = L.divIcon({
+          className: "",
+          html: `<div class="planner-icon ${severe ? 'severe' : ''}">+${Math.round(n)}</div>`,
+          iconSize: [22,22],
+          iconAnchor: [11,11],
+        });
+        const m = L.marker([lat, lon], { icon });
+        m.bindPopup(`<b>Recommended additional routes:</b> ${Math.round(n)}<br/><b>Territory:</b> ${esc(p.seed_id ?? p.id ?? '')}`);
+        group.addLayer(m);
+      }
+      return group;
+    }
+
+    function buildPlannerTransfersLayer(frame){
+      if (!state.showPlannerTransfers) return null;
+      const recs = getPlannerRecs(frame, state.scenario) || [];
+      if (!recs.length) return null;
+      const gj = getScenarioGeoJSON(frame, state.scenario);
+      if (!gj || !gj.features) return null;
+
+      // centers by id
+      const centers = {};
+      for (const f of gj.features){
+        const p = f.properties || {};
+        const pid = String(p.seed_id ?? p.id ?? f.id ?? '');
+        let lat = Number(p.centroid_lat || p.centroid_y);
+        let lon = Number(p.centroid_lon || p.centroid_x);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)){
+          try {
+            const tmp = L.geoJSON(f);
+            const c = tmp.getBounds().getCenter();
+            lat = c.lat; lon = c.lng;
+          } catch(e){ continue; }
+        }
+        centers[pid] = [lat, lon];
+      }
+
+      const group = L.layerGroup();
+      for (const r of recs){
+        if (!r || r.action !== 'TRANSFER_TO_NEIGHBOR') continue;
+        const a = String(r.from_seed_id ?? '');
+        const b = String(r.to_seed_id ?? '');
+        if (!centers[a] || !centers[b]) continue;
+        const minutes = Number(r.minutes_to_transfer || 0);
+        const line = L.polyline([centers[a], centers[b]], {
+          color: '#ffb020',
+          weight: 2,
+          opacity: 0.9,
+          dashArray: '6 4'
+        });
+        const label = `${esc(a)} → ${esc(b)} (${Number.isFinite(minutes) ? Math.round(minutes) : ''} min)`;
+        line.bindTooltip(label, { sticky: true });
+        group.addLayer(line);
+      }
+      return group;
+    }
+
+    function buildPriorityStopsLayer(frame){
+      if (!state.showPriorityStops) return null;
+      const markers = getPriorityMarkers(frame) || [];
+      if (!markers.length) return null;
+      const group = L.layerGroup();
+      for (const m of markers){
+        const lat = Number(m.lat);
+        const lon = Number(m.lon);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        const scen = state.scenario;
+        const distressed = (m.distressed_by_scenario && m.distressed_by_scenario[scen] !== undefined) ? Number(m.distressed_by_scenario[scen] || 0) : Number(m.distressed || 0);
+        const severe = (distressed === 1);
+        const icon = L.divIcon({
+          className: '',
+          html: `<div class="priority-dot" style="background:${severe ? 'var(--pg-primary_hover, #ff6b00)' : 'var(--pg-primary, #ffb020)'}"></div>`,
+          iconSize: [14,14],
+          iconAnchor: [7,7],
+        });
+        const mm = L.marker([lat, lon], { icon });
+        const parts = [];
+        const ratio = (m.ratio_by_scenario && m.ratio_by_scenario[scen] !== undefined) ? m.ratio_by_scenario[scen] : m.ratio;
+        const alloc = (m.allocated_min_by_scenario && m.allocated_min_by_scenario[scen] !== undefined) ? m.allocated_min_by_scenario[scen] : m.allocated_min;
+        if (m.client) parts.push(`<b>Client:</b> ${esc(m.client)}`);
+        if (m.predicted_pkgs !== undefined) parts.push(`<b>Predicted pkgs:</b> ${esc(m.predicted_pkgs)}`);
+        if (ratio !== undefined) parts.push(`<b>Ratio:</b> ${esc(ratio)}`);
+        if (alloc !== undefined) parts.push(`<b>Allocated min:</b> ${esc(alloc)}`);
+        mm.bindPopup(parts.join('<br/>') || 'Priority stop');
+        group.addLayer(mm);
+      }
+      return group;
+    }
+    function refreshLayers(){
+      const frame = getFrame();
+      if (!frame) return;
+
+      // clear existing
+      clearLayer(aoiLayer); clearLayer(polygonsLayer); clearLayer(megacogLayer);
+      clearLayer(hubsLayer); clearLayer(heatLayer); clearLayer(clustersLayer); clearLayer(benchmarkOverlayLayer);
+      clearLayer(plannerAddRoutesLayer); clearLayer(plannerTransfersLayer); clearLayer(priorityStopsLayer);
+
+      // rebuild
+      if (state.showAoi){
+        aoiLayer = buildAoiLayer();
+        if (aoiLayer) aoiLayer.addTo(map);
+      } else { aoiLayer = null; }
+
+      if (state.showPolygons){
+        polygonsLayer = buildPolygonsLayer(frame);
+        if (polygonsLayer) polygonsLayer.addTo(map);
+      } else { polygonsLayer = null; }
+
+      if (state.showMega){
+        megacogLayer = buildMegaLayer(frame);
+        if (megacogLayer) megacogLayer.addTo(map);
+      } else { megacogLayer = null; }
+
+      benchmarkOverlayLayer = buildBenchmarkOverlay(frame);
+      if (benchmarkOverlayLayer) benchmarkOverlayLayer.addTo(map);
+
+      hubsLayer = buildHubsLayer(frame);
+      if (hubsLayer) hubsLayer.addTo(map);
+
+      heatLayer = buildHeatLayer(frame);
+      if (heatLayer) heatLayer.addTo(map);
+
+      clustersLayer = buildClustersLayer(frame);
+      if (clustersLayer) clustersLayer.addTo(map);
+
+      // Planner overlays (Step 10/11)
+      plannerAddRoutesLayer = buildPlannerAddRoutesLayer(frame);
+      if (plannerAddRoutesLayer) plannerAddRoutesLayer.addTo(map);
+
+      plannerTransfersLayer = buildPlannerTransfersLayer(frame);
+      if (plannerTransfersLayer) plannerTransfersLayer.addTo(map);
+
+      priorityStopsLayer = buildPriorityStopsLayer(frame);
+      if (priorityStopsLayer) priorityStopsLayer.addTo(map);
+
+      // Fit bounds once per refresh (prefer polygons then AOI)
+      const b = (polygonsLayer && polygonsLayer.getBounds && polygonsLayer.getBounds().isValid()) ? polygonsLayer.getBounds()
+              : (aoiLayer && aoiLayer.getBounds && aoiLayer.getBounds().isValid()) ? aoiLayer.getBounds()
+              : null;
+      if (b && !state.didFitBounds) { map.fitBounds(b, { padding:[20,20] }); state.didFitBounds = true; }
+    }
+
+    function onTimeframeChange(){
+      const tf = panel._tfSelect.value;
+      state.timeframe = tf;
+      state.didFitBounds = false;
+      const frame = getFrame();
+      updateScenarioOptions(frame);
+      updatePolygonDropdown(frame);
+      refreshLayers();
+    }
+
+    function onScenarioChange(){
+      state.scenario = panel._scenarioSelect.value;
+      state.polygonId = "ALL";
+      const frame = getFrame();
+      updatePolygonDropdown(frame);
+      // enable/disable mega and suggested hubs for benchmark scenarios
+      const isBench = state.scenario.startsWith("benchmark_");
+      panel._cogsChk.disabled = isBench;
+      if (isBench) { state.showCogs = false; panel._cogsChk.checked = false; }
+      panel._megaChk.disabled = isBench;
+      if (isBench) { state.showMega = false; panel._megaChk.checked = false; }
+      panel._suggestedChk.disabled = isBench;
+      if (isBench) { state.showHubsSuggested = false; panel._suggestedChk.checked = false; }
+      refreshLayers();
+    }
+
+    function onPolyChange(){
+      state.polygonId = panel._polySelect.value;
+      if (polygonsLayer) polygonsLayer.setStyle(polygonStyleFactory());
+      // keep bounds fixed; user will pan/zoom
+    }
+
+    function buildPanelControl(){
+      const C = L.Control.extend({
+        options: { position: "topleft" },
+        onAdd: function(){
+          const div = L.DomUtil.create("div", "leaflet-control custom-panel");
+          div.innerHTML = `
+            <h3><img id="brandLogo" class="brand-logo" src="" alt=""/> Explorer</h3>
+            <div class="row">
+              <label>Timeframe</label>
+              <select id="tf"></select>
+            </div>
+            <div class="row">
+              <label>Scenario</label>
+              <select id="sc"></select>
+            </div>
+            <div class="row">
+              <label>Territory</label>
+              <select id="poly"></select>
+            </div>
+            <div class="divider"></div>
+            <div class="row">
+              <label><input type="checkbox" id="aoi" checked> AOI</label>
+              <label><input type="checkbox" id="poly_on" checked> Polygons</label>
+              <label><input type="checkbox" id="cogs"> COGs</label>
+              <label><input type="checkbox" id="mega" checked> MegaCOGs</label>
+            </div>
+            <div class="row">
+              <label><input type="checkbox" id="heat"> Heatmap</label>
+              <label><input type="checkbox" id="clusters"> Clusters</label>
+              <label><input type="checkbox" id="bench"> Overlay benchmark</label>
+            </div>
+            <div class="row">
+              <label>Overlay</label>
+              <select id="bench_kind">
+                <option value="benchmark_original">Original</option>
+                <option value="benchmark_optimized">Optimized</option>
+              </select>
+            </div>
+            <div class="divider"></div>
+            <div class="row"><b>Hubs</b></div>
+            <div class="row">
+              <label><input type="checkbox" id="hub_main" checked> Main</label>
+              <label><input type="checkbox" id="hub_sug" checked> Suggested</label>
+              <label><input type="checkbox" id="hub_user" checked> User</label>
+              <label><input type="checkbox" id="hub_add" checked> Additional</label>
+            </div>
+            <div class="divider"></div>
+            <div class="row"><b>Polygon color mode</b></div>
+            <div class="row">
+              <label><input type="radio" name="cm" id="cm_fill" checked> Fill colors</label>
+              <label><input type="radio" name="cm" id="cm_line"> Line colors</label>
+            </div>
+            <div class="small">Tip: Use “Line colors” when heatmap readability is more important.</div>
+
+            <div class="divider"></div>
+            <div class="row">
+              <label><input type="checkbox" id="adv_metrics"> Advanced metrics</label>
+            </div>
+            <div class="small">Hidden by default. Enable to show Servicio/Tarifa/Sender/Area+Streets in popups.</div>
+
+            
+            <div class="divider"></div>
+            <div class="row"><b>Planner overlays</b></div>
+            <div class="row">
+              <label><input type="checkbox" id="pl_style" checked> Status outline</label>
+              <label><input type="checkbox" id="pl_transfers" checked> Transfers</label>
+            </div>
+            <div class="row">
+              <label><input type="checkbox" id="pl_add" checked> Add routes</label>
+              <label><input type="checkbox" id="pl_prio" checked> SA/A markers</label>
+            </div>
+            <div class="small">Uses Step 8/9 outputs if available in this run.</div>
+
+            <div class="divider"></div>
+            <div class="row"><b>Icon legend</b></div>
+            <div class="legend">
+              <div class="legend-item"><span class="dot main"></span> Main hub</div>
+              <div class="legend-item"><span class="dot suggested"></span> Suggested hub</div>
+              <div class="legend-item"><span class="dot user"></span> User hub</div>
+              <div class="legend-item"><span class="dot additional"></span> Additional hub</div>
+            </div>
+          `;
+          L.DomEvent.disableClickPropagation(div);
+          return div;
+        }
+      });
+      return new C();
+    }
+
+    function initControls(){
+      panel = buildPanelControl();
+      panel.addTo(map);
+
+      const root = document.querySelector(".leaflet-control.custom-panel");
+      panel._tfSelect = root.querySelector("#tf");
+      panel._scenarioSelect = root.querySelector("#sc");
+      panel._polySelect = root.querySelector("#poly");
+
+      // store checkboxes for enable/disable
+      panel._cogsChk = root.querySelector("#cogs");
+      panel._megaChk = root.querySelector("#mega");
+      panel._suggestedChk = root.querySelector("#hub_sug");
+
+      // Populate timeframe dropdown
+      panel._tfSelect.innerHTML = "";
+      (APP_DATA.timeframes || []).forEach(tf=>{
+        const o = document.createElement("option");
+        o.value = tf.id; o.textContent = tf.label || tf.id;
+        panel._tfSelect.appendChild(o);
+      });
+      if (state.timeframe) panel._tfSelect.value = state.timeframe;
+
+      // Sync checkboxes with initial state (Fix12 defaults)
+      // Branding (logo in panel + favicon)
+      try {
+        const b = (APP_DATA && APP_DATA.branding) ? APP_DATA.branding : {};
+        const logoEl = root.querySelector('#brandLogo');
+        if (logoEl && b.logo_data_url){
+          logoEl.src = b.logo_data_url;
+          logoEl.style.display = '';
+        } else if (logoEl) {
+          logoEl.style.display = 'none';
+        }
+        if (b.favicon_data_url){
+          const link = document.createElement('link');
+          link.rel = 'icon'; link.href = b.favicon_data_url;
+          document.head.appendChild(link);
+        }
+        if (b.theme){
+          const t = b.theme;
+          const mapVars = {
+            bg: '--pg-bg',
+            panel_bg: '--pg-panel_bg',
+            text: '--pg-text',
+            muted: '--pg-muted',
+            border: '--pg-border',
+            primary: '--pg-primary',
+            primary_hover: '--pg-primary_hover',
+          };
+          for (const k in mapVars){
+            if (t[k]) document.documentElement.style.setProperty(mapVars[k], t[k]);
+          }
+        }
+      } catch(e) {}
+
+
+      try {
+        root.querySelector("#aoi").checked = !!state.showAoi;
+        root.querySelector("#poly_on").checked = !!state.showPolygons;
+        panel._cogsChk.checked = !!state.showCogs;
+        panel._megaChk.checked = !!state.showMega;
+        root.querySelector("#heat").checked = !!state.showHeat;
+        root.querySelector("#clusters").checked = !!state.showClusters;
+        root.querySelector("#bench").checked = !!state.overlayBenchmark;
+        root.querySelector("#bench_kind").value = state.overlayBenchmarkKind || "benchmark_original";
+        root.querySelector("#hub_main").checked = !!state.showHubsMain;
+        panel._suggestedChk.checked = !!state.showHubsSuggested;
+        root.querySelector("#hub_user").checked = !!state.showHubsUser;
+        root.querySelector("#hub_add").checked = !!state.showHubsAdditional;
+      } catch(e) {}
+
+      // Wire events
+      panel._tfSelect.addEventListener("change", onTimeframeChange);
+      panel._scenarioSelect.addEventListener("change", onScenarioChange);
+      panel._polySelect.addEventListener("change", onPolyChange);
+
+      const chk = (id, key) => {
+        const el = root.querySelector(id);
+        el.addEventListener("change", () => { state[key] = !!el.checked; refreshLayers(); });
+        return el;
+      };
+      chk("#aoi", "showAoi");
+      chk("#poly_on", "showPolygons");
+      panel._cogsChk.addEventListener("change", () => { state.showCogs = !!panel._cogsChk.checked; refreshLayers(); });
+      panel._megaChk.addEventListener("change", () => { state.showMega = !!panel._megaChk.checked; refreshLayers(); });
+      chk("#heat", "showHeat");
+      chk("#clusters", "showClusters");
+
+      const benchChk = root.querySelector("#bench");
+      const benchKindSel = root.querySelector("#bench_kind");
+      benchChk.addEventListener("change", () => { state.overlayBenchmark = !!benchChk.checked; refreshLayers(); });
+      benchKindSel.addEventListener("change", () => { state.overlayBenchmarkKind = benchKindSel.value; refreshLayers(); });
+
+      chk("#hub_main", "showHubsMain");
+      panel._suggestedChk.addEventListener("change", () => { state.showHubsSuggested = !!panel._suggestedChk.checked; refreshLayers(); });
+      chk("#hub_user", "showHubsUser");
+      chk("#hub_add", "showHubsAdditional");
+
+      const cmFill = root.querySelector("#cm_fill");
+      const cmLine = root.querySelector("#cm_line");
+      cmFill.addEventListener("change", () => { if (cmFill.checked) { state.colorMode = "fill"; if (polygonsLayer) polygonsLayer.setStyle(polygonStyleFactory()); } });
+      cmLine.addEventListener("change", () => { if (cmLine.checked) { state.colorMode = "line"; if (polygonsLayer) polygonsLayer.setStyle(polygonStyleFactory()); } });
+
+      // Fix10: advanced metrics toggle
+      const advChk = root.querySelector("#adv_metrics");
+      advChk.checked = false;
+      document.body.classList.remove("show-adv");
+      advChk.addEventListener("change", () => {
+        state.showAdvancedMetrics = !!advChk.checked;
+        document.body.classList.toggle("show-adv", state.showAdvancedMetrics);
+      });
+
+
+      // Step 10: planner overlays wiring
+      try {
+        const plStyle = root.querySelector('#pl_style');
+        const plTrans = root.querySelector('#pl_transfers');
+        const plAdd = root.querySelector('#pl_add');
+        const plPrio = root.querySelector('#pl_prio');
+        if (plStyle) { plStyle.checked = !!state.showPlannerStyle; plStyle.addEventListener('change', () => { state.showPlannerStyle = !!plStyle.checked; if (polygonsLayer) polygonsLayer.setStyle(polygonStyleFactory()); refreshLayers(); }); }
+        if (plTrans) { plTrans.checked = !!state.showPlannerTransfers; plTrans.addEventListener('change', () => { state.showPlannerTransfers = !!plTrans.checked; refreshLayers(); }); }
+        if (plAdd) { plAdd.checked = !!state.showPlannerAddRoutes; plAdd.addEventListener('change', () => { state.showPlannerAddRoutes = !!plAdd.checked; refreshLayers(); }); }
+        if (plPrio) { plPrio.checked = !!state.showPriorityStops; plPrio.addEventListener('change', () => { state.showPriorityStops = !!plPrio.checked; refreshLayers(); }); }
+      } catch(e) {}
+
+      // Initial state update
+      const frame = getFrame();
+      updateScenarioOptions(frame);
+      updatePolygonDropdown(frame);
+
+      // Disable mega/suggested if starting on benchmark scenario
+      const isBench = state.scenario.startsWith("benchmark_");
+      panel._megaChk.disabled = isBench;
+      panel._suggestedChk.disabled = isBench;
+      if (isBench) { state.showMega = false; panel._megaChk.checked = false; state.showHubsSuggested = false; panel._suggestedChk.checked = false; }
+    }
+
+    function initMap(){
+      map = L.map("map", { preferCanvas: true, zoomControl: false });
+      L.control.zoom({ position: "topright" }).addTo(map);
+      // Default to cityroads unless UI selected otherwise
+      const initial = (window.__PG_MAP_STYLE__ || "cityroads");
+      setMapStyle(initial);
+      initControls();
+      refreshLayers();
+    }
+
+    // === Leaflet loader: try multiple CDNs + plugins (heatmap + markercluster) ===
+    function loadScriptWithTimeout(url, timeoutMs = 9000) {
+      return new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = url;
+        s.async = true;
+        const t = setTimeout(() => {
+          s.remove();
+          reject(new Error("timeout: " + url));
+        }, timeoutMs);
+        s.onload = () => { clearTimeout(t); resolve(url); };
+        s.onerror = () => { clearTimeout(t); reject(new Error("load failed: " + url)); };
+        document.head.appendChild(s);
+      });
+    }
+    function loadCss(url) {
+      return new Promise((resolve, reject) => {
+        const l = document.createElement("link");
+        l.rel = "stylesheet"; l.href = url;
+        l.onload = () => resolve(url);
+        l.onerror = () => reject(new Error("css load failed: " + url));
+        document.head.appendChild(l);
+      });
+    }
+
+    async function ensureLeafletAndPlugins() {
+      if (!window.L) {
+        const css = [
+          "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css",
+          "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css",
+        ];
+        const js = [
+          "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js",
+          "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js",
+        ];
+        let okCss = false;
+        for (const u of css) { try { await loadCss(u); okCss = true; break; } catch(e){} }
+        if (!okCss) console.warn("Leaflet CSS failed to load from CDNs.");
+
+        let okJs = false;
+        for (const u of js) { try { await loadScriptWithTimeout(u); okJs = true; break; } catch(e){} }
+        if (!okJs) throw new Error("Leaflet JS failed to load from CDNs.");
+      }
+
+      // Markercluster
+      if (!L.markerClusterGroup) {
+        try { await loadCss("https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css"); } catch(e){}
+        try { await loadCss("https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css"); } catch(e){}
+        try { await loadScriptWithTimeout("https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"); } catch(e){
+          console.warn("MarkerCluster plugin not available; hubs/clusters will be unclustered.");
+        }
+      }
+      // Heat
+      if (!L.heatLayer) {
+        try { await loadScriptWithTimeout("https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"); } catch(e){
+          console.warn("Heat plugin not available; heatmap layer disabled.");
+        }
+      }
+    }
+
+    (async function(){
+      try {
+        if (!HAS_DATA) {
+          document.body.innerHTML = `<div style="padding:16px;font-family:system-ui">
+            <h3 style="margin:0 0 6px 0">No map data yet</h3>
+            <div class="small">Run Polygon Generator to generate polygons and render the map.</div>
+          </div>`;
+          return;
+        }
+        await ensureLeafletAndPlugins();
+        initMap();
+      } catch (e) {
+        console.error(e);
+        document.body.innerHTML = `<div style="padding:16px;font-family:system-ui">
+          <h3>Failed to load map libraries</h3>
+          <p>${esc(e.message || e)}</p>
+          <p class="small">If you are running inside a corporate network, CDNs may be blocked. Try opening the exported HTML in a browser with internet access, or whitelist the Leaflet CDNs.</p>
+        </div>`;
+      }
+    })();
+  </script>
+</body>
+</html>
